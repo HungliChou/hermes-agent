@@ -94,6 +94,30 @@ class TestHandleResumeCommand:
         db.close()
 
     @pytest.mark.asyncio
+    async def test_list_named_sessions_includes_titled_cli_sessions(self, tmp_path):
+        """Gateway /resume list should include titled terminal sessions.
+
+        Direct `/resume <session_id>` already works cross-source. The numbered
+        list should also be able to surface titled CLI sessions so Discord can
+        discover a terminal-originated conversation.
+        """
+        from hermes_state import SessionDB
+        db = SessionDB(db_path=tmp_path / "state.db")
+        db.create_session("cli_session_001", "cli")
+        db.set_session_title("cli_session_001", "Terminal Work")
+        db.create_session("discord_session_001", "discord")
+        db.set_session_title("discord_session_001", "Discord Work")
+
+        event = _make_event(text="/resume", platform=Platform.DISCORD)
+        runner = _make_runner(session_db=db, event=event)
+        result = await runner._handle_resume_command(event)
+
+        assert "Terminal Work" in result
+        assert "Discord Work" in result
+        assert "Named Sessions" in result
+        db.close()
+
+    @pytest.mark.asyncio
     async def test_list_shows_usage_when_no_titled(self, tmp_path):
         """With no arg and no titled sessions, shows instructions."""
         from hermes_state import SessionDB

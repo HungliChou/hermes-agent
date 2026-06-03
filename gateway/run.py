@@ -13478,8 +13478,18 @@ class GatewayRunner:
             name = name[1:-1].strip()
 
         def _list_titled_sessions() -> list[dict]:
-            user_source = source.platform.value if source.platform else None
-            sessions = self._session_db.list_sessions_rich(source=user_source, limit=10)
+            # Match direct /resume <session_id>: Discord/Telegram should be able
+            # to discover titled CLI sessions too, not only sessions whose
+            # original source is the current platform. Keep hiding tool-only
+            # sessions and sort by recent activity so active handoffs surface.
+            db = self._session_db
+            if db is None:
+                return []
+            sessions = db.list_sessions_rich(
+                exclude_sources=["tool"],
+                limit=50,
+                order_by_last_active=True,
+            )
             return [s for s in sessions if s.get("title")][:10]
 
         if not name:
