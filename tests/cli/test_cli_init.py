@@ -345,6 +345,38 @@ class TestHistoryDisplay:
         assert "Use /resume" in output
         assert "session title" in output
 
+    def test_resume_without_target_lists_gateway_sessions_by_recent_activity(self, capsys):
+        """Bare /resume should show Discord/gateway sessions too.
+
+        Regression: the terminal's inline /resume picker filtered with
+        source="cli", so a Discord session could be resumed by exact ID but was
+        invisible in the numbered list. It should list all user-facing sources
+        and sort by last activity so continued gateway sessions surface.
+        """
+        cli = _make_cli()
+        cli.session_id = "current"
+        cli._session_db = MagicMock()
+        cli._session_db.list_sessions_rich.return_value = [
+            {
+                "id": "20260603_074557_1a62e5f2",
+                "source": "discord",
+                "title": "Discord CrossAI Thread",
+                "preview": "resume from discord",
+                "last_active": 0,
+            },
+        ]
+
+        cli._handle_resume_command("/resume")
+        output = capsys.readouterr().out
+
+        assert "Discord CrossAI Thread" in output
+        assert "20260603_074557_1a62e5f2" in output
+        cli._session_db.list_sessions_rich.assert_called_with(
+            exclude_sources=["tool"],
+            limit=10,
+            order_by_last_active=True,
+        )
+
     def test_resume_updates_hermes_session_id_env_and_context(self, tmp_path):
         from gateway.session_context import _UNSET, _VAR_MAP, get_session_env
         from hermes_state import SessionDB

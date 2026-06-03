@@ -6421,14 +6421,20 @@ class HermesCLI:
         print()
     
     def _list_recent_sessions(self, limit: int = 10) -> list[dict[str, Any]]:
-        """Return recent CLI sessions for in-chat browsing/resume affordances."""
+        """Return recent user-facing sessions for in-chat browsing/resume affordances.
+
+        A bare ``/resume`` in the terminal must be able to surface sessions
+        created by the gateway (Discord/Telegram/etc.), not just sessions whose
+        original source was ``cli``.  Direct ``/resume <session_id>`` already
+        resolves across all sources; the list should match that mental model.
+        """
         if not self._session_db:
             return []
         try:
             sessions = self._session_db.list_sessions_rich(
-                source="cli",
                 exclude_sources=["tool"],
                 limit=limit,
+                order_by_last_active=True,
             )
         except Exception:
             return []
