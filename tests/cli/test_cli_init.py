@@ -373,7 +373,7 @@ class TestHistoryDisplay:
         assert "20260603_074557_1a62e5f2" in output
         cli._session_db.list_sessions_rich.assert_called_with(
             exclude_sources=["tool"],
-            limit=10,
+            limit=20,
             order_by_last_active=True,
         )
 

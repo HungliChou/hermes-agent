@@ -6420,7 +6420,7 @@ class HermesCLI:
         print(f"  Config File: {config_path} {config_status}")
         print()
     
-    def _list_recent_sessions(self, limit: int = 10) -> list[dict[str, Any]]:
+    def _list_recent_sessions(self, limit: int = 20) -> list[dict[str, Any]]:
         """Return recent user-facing sessions for in-chat browsing/resume affordances.
 
         A bare ``/resume`` in the terminal must be able to surface sessions
@@ -6440,7 +6440,7 @@ class HermesCLI:
             return []
         return [s for s in sessions if s.get("id") != self.session_id]
 
-    def _show_recent_sessions(self, *, reason: str = "history", limit: int = 10) -> bool:
+    def _show_recent_sessions(self, *, reason: str = "history", limit: int = 20) -> bool:
         """Render recent sessions inline from the active chat TUI.
 
         Returns True when something was shown, False if no session list was available.
@@ -6830,9 +6830,9 @@ class HermesCLI:
                 # just the number (`3`) on the next line instead of having to
                 # retype `/resume 3`. The list here must match the one shown by
                 # _show_recent_sessions and used for index resolution below —
-                # all three go through _list_recent_sessions(limit=10). See
+                # all three go through _list_recent_sessions(limit=20). See
                 # #34584.
-                self._pending_resume_sessions = self._list_recent_sessions(limit=10)
+                self._pending_resume_sessions = self._list_recent_sessions(limit=20)
                 return
             _cprint("  Tip:   Use /history or `hermes sessions list` to find sessions.")
             return
@@ -6848,7 +6848,7 @@ class HermesCLI:
 
         # Resolve numbered selection, title, or ID
         if target.isdigit():
-            sessions = self._list_recent_sessions(limit=10)
+            sessions = self._list_recent_sessions(limit=20)
             index = int(target)
             if index < 1 or index > len(sessions):
                 _cprint(f"  Resume index {index} is out of range.")

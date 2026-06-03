@@ -13487,10 +13487,10 @@ class GatewayRunner:
                 return []
             sessions = db.list_sessions_rich(
                 exclude_sources=["tool"],
-                limit=50,
+                limit=100,
                 order_by_last_active=True,
             )
-            return [s for s in sessions if s.get("title")][:10]
+            return [s for s in sessions if s.get("title")][:20]
 
         if not name:
             # List recent titled sessions for this user/platform
@@ -13499,7 +13499,7 @@ class GatewayRunner:
                 if not titled:
                     return t("gateway.resume.no_named_sessions")
                 lines = [t("gateway.resume.list_header")]
-                for idx, s in enumerate(titled[:10], start=1):
+                for idx, s in enumerate(titled[:20], start=1):
                     title = s["title"]
                     preview = s.get("preview", "")[:40]
                     preview_part = t("gateway.resume.list_preview_suffix", preview=preview) if preview else ""
