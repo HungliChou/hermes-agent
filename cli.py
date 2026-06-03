@@ -3276,6 +3276,7 @@ class HermesCLI:
         self._tool_start_time: float = 0.0  # monotonic timestamp when current tool started (for live elapsed)
         self._pending_tool_info: dict = {}  # function_name -> list of (preview, args) for stacked scrollback
         self._last_scrollback_tool: str = ""  # last tool name printed to scrollback (for "new" dedup)
+        self._last_live_session_sync_check: float = 0.0
         self._command_running = False
         self._command_status = ""
         self._attached_images: list[Path] = []
@@ -5189,6 +5190,89 @@ class HermesCLI:
             )
 
         self._console_print()
+
+    def _sync_external_session_messages(self) -> int:
+        """Import messages appended to the current session by another process.
+
+        Gateway platforms can write to the same SQLite session while an
+        interactive CLI is sitting idle on that session. The CLI keeps an
+        in-memory ``conversation_history`` snapshot, so poll the DB and pull in
+        any appended/re-written transcript before the next user turn.
+
+        Returns the number of appended messages imported. A same-length rewrite
+        returns 0 but still refreshes the in-memory transcript.
+        """
+        if getattr(self, "_agent_running", False):
+            return 0
+        db = getattr(self, "_session_db", None)
+        session_id = getattr(self, "session_id", None)
+        if not db or not session_id:
+            return 0
+
+        try:
+            restored = db.get_messages_as_conversation(session_id)
+        except Exception as exc:
+            logging.debug("live session sync skipped: failed to load %s: %s", session_id, exc)
+            return 0
+
+        restored = [m for m in (restored or []) if m.get("role") != "session_meta"]
+        current = list(getattr(self, "conversation_history", None) or [])
+        if restored == current:
+            return 0
+
+        imported_count = 0
+        if len(restored) > len(current) and restored[: len(current)] == current:
+            imported_count = len(restored) - len(current)
+            new_messages = restored[len(current) :]
+            self.conversation_history = restored
+            self._sync_agent_session_history_after_external_update(restored)
+            self._print_live_session_sync_notice(imported_count, new_messages)
+            return imported_count
+
+        # The transcript changed without being a simple append (for example a
+        # gateway-side /undo, /retry, compression rewrite, or message redaction).
+        # Replace the local snapshot so the next CLI turn sees canonical DB state.
+        self.conversation_history = restored
+        self._sync_agent_session_history_after_external_update(restored)
+        _cprint(f"\n{_DIM}↻ reloaded session transcript from database ({len(restored)} messages){_RST}")
+        return 0
+
+    def _sync_agent_session_history_after_external_update(self, restored: list[dict]) -> None:
+        agent = getattr(self, "agent", None)
+        if not agent:
+            return
+        try:
+            agent._session_messages = restored
+        except Exception:
+            pass
+        try:
+            agent._last_flushed_db_idx = len(restored)
+        except Exception:
+            pass
+
+    def _print_live_session_sync_notice(self, imported_count: int, new_messages: list[dict]) -> None:
+        noun = "message" if imported_count == 1 else "messages"
+        _cprint(f"\n{_DIM}↻ synced {imported_count} new {noun} from session database{_RST}")
+        for msg in new_messages[-4:]:
+            role = msg.get("role", "")
+            if role not in {"user", "assistant"}:
+                continue
+            content = _assistant_content_as_text(msg.get("content", ""))
+            if not content:
+                continue
+            content = content.replace("\n", " ").strip()
+            if len(content) > 160:
+                content = content[:157] + "..."
+            label = "User" if role == "user" else "Hermes"
+            _cprint(f"  {_DIM}{label}: {content}{_RST}")
+
+    def _poll_live_session_sync(self, *, min_interval: float = 1.0) -> int:
+        now = time.time()
+        last = getattr(self, "_last_live_session_sync_check", 0.0)
+        if now - last < min_interval:
+            return 0
+        self._last_live_session_sync_check = now
+        return self._sync_external_session_messages()
 
     def _preload_resumed_session(self) -> bool:
         """Load a resumed session's history from the DB early (before first chat).
@@ -14634,6 +14718,10 @@ class HermesCLI:
                         # Periodic config watcher — auto-reload MCP on mcp_servers change
                         if not self._agent_running:
                             self._check_config_mcp_changes()
+                            try:
+                                self._poll_live_session_sync()
+                            except Exception as _sync_exc:
+                                logging.debug("live session sync poll failed: %s", _sync_exc)
                             # Check for background process notifications (completions
                             # and watch pattern matches) while agent is idle.
                             try:
