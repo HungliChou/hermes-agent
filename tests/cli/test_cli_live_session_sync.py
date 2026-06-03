@@ -36,18 +36,35 @@ class TestCliLiveSessionSync:
         assert "synced 2 new messages" in printed
         assert "from Discord" in printed or "from discord" in printed
 
-    def test_does_not_sync_while_agent_is_running(self):
+    def test_displays_but_does_not_import_while_agent_is_running(self):
         cli_obj = _make_cli()
         cli_obj._agent_running = True
         cli_obj._session_db.get_messages_as_conversation.return_value = cli_obj.conversation_history + [
             {"role": "user", "content": "late"},
         ]
 
-        imported = cli_obj._sync_external_session_messages()
+        with patch("cli._cprint") as mock_cprint:
+            imported = cli_obj._sync_external_session_messages()
 
         assert imported == 0
         assert len(cli_obj.conversation_history) == 2
-        cli_obj._session_db.get_messages_as_conversation.assert_not_called()
+        printed = " ".join(str(call) for call in mock_cprint.call_args_list)
+        assert "synced 1 new message" in printed
+        assert "late" in printed
+
+    def test_running_turn_notice_is_not_duplicated_on_repeated_polls(self):
+        cli_obj = _make_cli()
+        cli_obj._agent_running = True
+        cli_obj._session_db.get_messages_as_conversation.return_value = cli_obj.conversation_history + [
+            {"role": "user", "content": "late"},
+        ]
+
+        with patch("cli._cprint") as mock_cprint:
+            cli_obj._sync_external_session_messages()
+            cli_obj._sync_external_session_messages()
+
+        printed = " ".join(str(call) for call in mock_cprint.call_args_list)
+        assert printed.count("synced 1 new message") == 1
 
     def test_replaces_history_when_external_rewrite_changes_same_length_transcript(self):
         cli_obj = _make_cli()

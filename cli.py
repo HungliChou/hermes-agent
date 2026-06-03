@@ -3277,6 +3277,7 @@ class HermesCLI:
         self._pending_tool_info: dict = {}  # function_name -> list of (preview, args) for stacked scrollback
         self._last_scrollback_tool: str = ""  # last tool name printed to scrollback (for "new" dedup)
         self._last_live_session_sync_check: float = 0.0
+        self._last_live_session_sync_observed_len: int = 0
         self._command_running = False
         self._command_status = ""
         self._attached_images: list[Path] = []
@@ -5202,8 +5203,7 @@ class HermesCLI:
         Returns the number of appended messages imported. A same-length rewrite
         returns 0 but still refreshes the in-memory transcript.
         """
-        if getattr(self, "_agent_running", False):
-            return 0
+        agent_running = bool(getattr(self, "_agent_running", False))
         db = getattr(self, "_session_db", None)
         session_id = getattr(self, "session_id", None)
         if not db or not session_id:
@@ -5223,8 +5223,24 @@ class HermesCLI:
         imported_count = 0
         if len(restored) > len(current) and restored[: len(current)] == current:
             imported_count = len(restored) - len(current)
+            observed_len = max(
+                len(current),
+                int(getattr(self, "_last_live_session_sync_observed_len", 0) or 0),
+            )
+            new_messages = restored[observed_len:] if len(restored) > observed_len else []
+            if agent_running:
+                # Do not mutate the active turn's in-memory context while the
+                # model/tool loop is using it. Still show the operator that
+                # gateway/Discord appended messages; the next idle poll imports
+                # the canonical transcript before another CLI turn starts.
+                if new_messages:
+                    self._last_live_session_sync_observed_len = len(restored)
+                    self._print_live_session_sync_notice(len(new_messages), new_messages)
+                return 0
+
             new_messages = restored[len(current) :]
             self.conversation_history = restored
+            self._last_live_session_sync_observed_len = len(restored)
             self._sync_agent_session_history_after_external_update(restored)
             self._print_live_session_sync_notice(imported_count, new_messages)
             return imported_count
@@ -5232,7 +5248,16 @@ class HermesCLI:
         # The transcript changed without being a simple append (for example a
         # gateway-side /undo, /retry, compression rewrite, or message redaction).
         # Replace the local snapshot so the next CLI turn sees canonical DB state.
+        if agent_running:
+            restored_len = len(restored)
+            observed_len = int(getattr(self, "_last_live_session_sync_observed_len", 0) or 0)
+            if restored_len != observed_len:
+                self._last_live_session_sync_observed_len = restored_len
+                _cprint(f"\n{_DIM}↻ session transcript changed in database; will reload after current turn ({restored_len} messages){_RST}")
+            return 0
+
         self.conversation_history = restored
+        self._last_live_session_sync_observed_len = len(restored)
         self._sync_agent_session_history_after_external_update(restored)
         _cprint(f"\n{_DIM}↻ reloaded session transcript from database ({len(restored)} messages){_RST}")
         return 0
@@ -12179,6 +12204,15 @@ class HermesCLI:
                                 pass
                             break
                     except queue.Empty:
+                        # Show gateway/Discord messages that arrive while a
+                        # long CLI turn is running. We only display them here;
+                        # the canonical transcript is imported after the turn
+                        # completes so the active model context is not mutated
+                        # mid-call.
+                        try:
+                            self._poll_live_session_sync()
+                        except Exception as _sync_exc:
+                            logging.debug("live session sync poll failed during turn: %s", _sync_exc)
                         # Force prompt_toolkit to flush any pending stdout
                         # output from the agent thread.  Without this, the
                         # StdoutProxy buffer only flushes on renderer passes
